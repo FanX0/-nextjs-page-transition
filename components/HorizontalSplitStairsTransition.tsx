@@ -1,0 +1,167 @@
+"use client";
+
+import { ReactNode, useEffect, useState, useRef } from "react";
+import { useRouter } from "next/router";
+import { getRouteByHref } from "../config/routes";
+
+const TRANSITION_DURATION = 700;
+const INITIAL_LOAD_DELAY = 500;
+const STAGGER_DELAY = 0.05;
+
+/* ------------------------------------------------------------------ */
+/*  Types & Events                                                     */
+/* ------------------------------------------------------------------ */
+
+type Phase = "enter" | "exit" | "idle";
+
+type TransitionStartEvent = CustomEvent<{
+  href: string;
+  title: string;
+}>;
+
+/* ------------------------------------------------------------------ */
+/*  HorizontalSplitStairsOverlay (private)                             */
+/* ------------------------------------------------------------------ */
+
+function HorizontalSplitStairsOverlay({ 
+  phase, 
+  route,
+}: { 
+  phase: Phase; 
+  route: string;
+}) {
+  const NUM_STAIRS = 5;
+  const stairs = Array.from({ length: NUM_STAIRS });
+
+  return (
+    <div className="transition-container stairs-container" style={{ position: "fixed", top: 0, left: 0, width: "100vw", height: "100vh", pointerEvents: "none" }}>
+      {stairs.map((_, i) => {
+        // Stagger from left to right
+        const delay = i * STAGGER_DELAY;
+        const animDelay = phase === "enter" ? `${0.2 + delay}s` : `${delay}s`;
+        
+        // Use a generic cubic-bezier for the sliding, combining the delay into the shorthand
+        const transitionStyle = phase === "idle" ? "none" : `transform 0.5s cubic-bezier(0.76, 0, 0.24, 1) ${animDelay}`;
+
+        // Top half: slides DOWN from top
+        const topTransform = phase === "idle" ? "translateY(-55vh)" : (phase === "enter" ? "translateY(-55vh)" : "translateY(0)");
+        const topInverseTransform = phase === "idle" ? "translateY(55vh)" : (phase === "enter" ? "translateY(55vh)" : "translateY(0)");
+
+        // Bottom half: slides UP from bottom
+        const bottomTransform = phase === "idle" ? "translateY(55vh)" : (phase === "enter" ? "translateY(55vh)" : "translateY(0)");
+        const bottomInverseTransform = phase === "idle" ? "translateY(-55vh)" : (phase === "enter" ? "translateY(-55vh)" : "translateY(0)");
+
+        return (
+          <div key={i} style={{ position: "absolute", top: 0, left: `${i * 20}vw`, width: "calc(20vw + 2px)", height: "100vh" }}>
+            
+            {/* Top Column */}
+            <div 
+              style={{
+                position: "absolute",
+                top: 0, left: 0, width: "100%", height: "calc(50vh + 2px)",
+                backgroundColor: "black",
+                overflow: "hidden",
+                transform: topTransform,
+                transition: transitionStyle,
+              }}
+            >
+              <div className="mask-container" style={{ position: "absolute", top: 0, left: `-${i * 20}vw`, width: "100vw", height: "100vh", transform: topInverseTransform, transition: transitionStyle }}>
+                <p className="route-masked">{route}</p>
+              </div>
+            </div>
+
+            {/* Bottom Column */}
+            <div 
+              style={{
+                position: "absolute",
+                bottom: 0, left: 0, width: "100%", height: "calc(50vh + 2px)",
+                backgroundColor: "black",
+                overflow: "hidden",
+                transform: bottomTransform,
+                transition: transitionStyle,
+              }}
+            >
+              <div className="mask-container" style={{ position: "absolute", top: "calc(-50vh + 2px)", left: `-${i * 20}vw`, width: "100vw", height: "100vh", transform: bottomInverseTransform, transition: transitionStyle }}>
+                <p className="route-masked">{route}</p>
+              </div>
+            </div>
+
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/*  HorizontalSplitStairsTransition (Public API)                       */
+/* ------------------------------------------------------------------ */
+
+export function HorizontalSplitStairsTransition({ 
+  children,
+}: { 
+  children: ReactNode;
+}) {
+  const router = useRouter();
+  const pathname = router.asPath;
+  const currentRoute = getRouteByHref(pathname);
+  
+  // Initialize to "exit" so the first load starts covered and animates open!
+  const [phase, setPhase] = useState<Phase>("exit");
+  const [transitionTitle, setTransitionTitle] = useState<string | null>(null);
+  const routeTitle = transitionTitle ?? currentRoute.transitionTitle;
+
+  // On route change → enter phase, then idle
+  const isInitialMount = useRef(true);
+
+  useEffect(() => {
+    const delay = isInitialMount.current ? INITIAL_LOAD_DELAY : 0;
+    isInitialMount.current = false;
+
+    const enterTimeout = window.setTimeout(() => {
+      setTransitionTitle(null);
+      setPhase("enter");
+    }, delay);
+
+    const idleTimeout = window.setTimeout(() => {
+      setPhase("idle");
+    }, delay + TRANSITION_DURATION);
+
+    return () => {
+      window.clearTimeout(enterTimeout);
+      window.clearTimeout(idleTimeout);
+    };
+  }, [pathname]);
+
+  // Listen for exit trigger from TransitionLink
+  useEffect(() => {
+    function handleTransitionStart(event: Event) {
+      const { title } = (event as TransitionStartEvent).detail;
+      setTransitionTitle(title);
+      setPhase("exit");
+    }
+
+    window.addEventListener("page-transition-start", handleTransitionStart);
+    return () => {
+      window.removeEventListener("page-transition-start", handleTransitionStart);
+    };
+  }, []);
+
+  // Block interactions during exit animation
+  useEffect(() => {
+    const method = phase === "exit" ? "add" : "remove";
+    document.body.classList[method]("is-transitioning");
+    return () => document.body.classList.remove("is-transitioning");
+  }, [phase]);
+
+  return (
+    <main
+      className="stairs min-h-screen relative overflow-hidden"
+      style={{ backgroundColor: currentRoute.backgroundColor }}
+    >
+      {phase === "exit" && <div className="transition-blocker" />}
+      <HorizontalSplitStairsOverlay phase={phase} route={routeTitle} />
+      {children}
+    </main>
+  );
+}
